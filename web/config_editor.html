@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor de configuración</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; color: #1f2933; }
+  #layout { display: flex; height: 100vh; }
+  #panel { width: 420px; min-width: 360px; padding: 14px; overflow: auto; border-right: 1px solid #d9e2ec; background: #f7f9fb; }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 14px; margin: 16px 0 6px; text-transform: uppercase; color: #52606d; }
+  label { display: block; margin: 7px 0; font-size: 13px; }
+  input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 6px; box-sizing: border-box; margin-top: 2px; }
+  input[type="range"] { width: 70%; vertical-align: middle; }
+  input[type="number"] { width: 27%; }
+  textarea { min-height: 120px; font-family: ui-monospace, monospace; font-size: 11px; }
+  button { margin: 4px 4px 4px 0; padding: 7px 10px; cursor: pointer; }
+  button.activo { background: #228be6; color: white; border-color: #228be6; }
+  ul { padding-left: 18px; font-size: 12px; }
+  li { margin: 3px 0; }
+  .muted { color: #7b8794; font-size: 12px; }
+  #estado { margin-top: 10px; min-height: 18px; color: #1864ab; font-size: 12px; }
+  .eliminar { color: #c92a2a; border: none; background: none; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="panel">
+    <h1>Editor de configuración</h1>
+    <div class="muted">San Salvador de Jujuy · OpenStreetMap</div>
+    <label>Línea de colectivo (ref)<input type="text" id="linea"></label>
+    <label><input type="checkbox" id="variantes"> Agrupar variantes (1, 1A, 1B...)</label>
+    <h2>Clasificación</h2>
+    <label>Medida<select id="measure"><option value="duration">Tiempo a pie (minutos)</option><option value="distance">Distancia a pie (metros)</option></select></label>
+    <label>Deseable hasta <span class="unit">min</span><br><input type="range" id="deseableSlider"><input type="number" id="deseableNumber"></label>
+    <label>Considerable hasta <span class="unit">min</span><br><input type="range" id="considerableSlider"><input type="number" id="considerableNumber"></label>
+    <h2>Punto y zonas</h2>
+    <button id="modoPunto">Elegir punto en el mapa</button>
+    <button id="modoCirculo">Agregar círculo</button>
+    <button id="modoPoligono">Dibujar polígono</button>
+    <button id="cerrarPoligono">Cerrar polígono</button>
+    <label>Clasificación de la zona<select id="zoneClass"><option value="desirable">Deseable</option><option value="considerable">Considerable</option><option value="excluded">Excluida</option></select></label>
+    <label>Radio del círculo (m)<input type="number" id="radius" value="400" min="50" max="5000" step="50"></label>
+    <button id="limpiarPunto">Quitar punto</button>
+    <button id="limpiarZonas">Limpiar zonas</button>
+    <ul id="zonas"></ul>
+    <h2>Editar clasificación</h2>
+    <label>ID OSM (ej.: node/123456)<input type="text" id="overrideId"></label>
+    <label>Clasificación<select id="overrideClass"><option value="desirable">Deseable</option><option value="considerable">Considerable</option><option value="excluded">Excluida</option></select></label>
+    <button id="addOverride">Agregar override</button>
+    <ul id="overrides"></ul>
+    <h2>Categorías (JSON)</h2>
+    <textarea id="categories"></textarea>
+    <h2>Tags excluidos (JSON)</h2>
+    <textarea id="excluded"></textarea>
+    <label><input type="checkbox" id="routeGeometry"> Incluir geometría de la línea en el mapa</label>
+    <button id="exportar">Exportar configuración</button>
+    <div id="estado"></div>
+  </div>
+  <div id="map"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const CONFIG = __CONFIG_JSON__;
+const config = JSON.parse(JSON.stringify(CONFIG));
+let zones = JSON.parse(JSON.stringify(config.manual_zones || []));
+let overrides = JSON.parse(JSON.stringify(config.overrides || {}));
+let referencePoint = config.reference_point ? JSON.parse(JSON.stringify(config.reference_point)) : null;
+let pointMode = false;
+let circleMode = false;
+let polygonPoints = [];
+
+const map = L.map('map');
+const bbox = config.area.bbox;
+map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]]);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const zonesLayer = L.layerGroup().addTo(map);
+const pointLayer = L.layerGroup().addTo(map);
+const tempLayer = L.layerGroup().addTo(map);
+
+function estado(texto) {
+  document.getElementById('estado').textContent = texto;
+}
+function colorDe(clase) {
+  return clase === 'excluded' ? '#868e96' : clase === 'desirable' ? '#2f9e44' : '#f08c00';
+}
+function nombreDe(clase) {
+  return clase === 'excluded' ? 'Excluida' : clase === 'desirable' ? 'Deseable' : 'Considerable';
+}
+function renderZonas() {
+  zonesLayer.clearLayers();
+  zones.forEach(zone => {
+    const estilo = {color: colorDe(zone.class), dashArray: '5,5', fillOpacity: 0.08};
+    if (zone.type === 'circle') {
+      L.circle([zone.lat, zone.lon], {radius: zone.radius_m, ...estilo}).addTo(zonesLayer);
+    } else {
+      L.polygon(zone.coordinates, estilo).addTo(zonesLayer);
+    }
+  });
+  const lista = document.getElementById('zonas');
+  lista.innerHTML = '';
+  zones.forEach((zone, index) => {
+    const item = document.createElement('li');
+    const descripcion = zone.type === 'circle'
+      ? 'Círculo r=' + zone.radius_m + ' m en ' + zone.lat.toFixed(5) + ', ' + zone.lon.toFixed(5)
+      : 'Polígono de ' + zone.coordinates.length + ' vértices';
+    item.innerHTML = '<span class="badge" style="color:' + colorDe(zone.class) + '">' + nombreDe(zone.class) + '</span> ' + descripcion + ' <button class="eliminar" data-index="' + index + '">x</button>';
+    lista.appendChild(item);
+  });
+  lista.querySelectorAll('.eliminar').forEach(button => {
+    button.addEventListener('click', () => {
+      zones.splice(Number(button.dataset.index), 1);
+      renderZonas();
+    });
+  });
+}
+function renderOverrides() {
+  const lista = document.getElementById('overrides');
+  lista.innerHTML = '';
+  Object.entries(overrides).forEach(([id, clase]) => {
+    const item = document.createElement('li');
+    item.innerHTML = id + ' → ' + nombreDe(clase) + ' <button class="eliminar" data-id="' + id + '">x</button>';
+    lista.appendChild(item);
+  });
+  lista.querySelectorAll('.eliminar').forEach(button => {
+    button.addEventListener('click', () => {
+      delete overrides[button.dataset.id];
+      renderOverrides();
+    });
+  });
+}
+function renderPoint() {
+  pointLayer.clearLayers();
+  if (referencePoint) {
+    L.marker([referencePoint.lat, referencePoint.lon])
+      .bindPopup('<strong>Punto de referencia</strong>')
+      .addTo(pointLayer);
+  }
+}
+function setMode(modo) {
+  pointMode = modo === 'point';
+  circleMode = modo === 'circle';
+  if (modo !== 'polygon') {
+    polygonPoints = [];
+    tempLayer.clearLayers();
+  }
+  document.getElementById('modoPunto').classList.toggle('activo', pointMode);
+  document.getElementById('modoCirculo').classList.toggle('activo', circleMode);
+  document.getElementById('modoPoligono').classList.toggle('activo', modo === 'polygon' || polygonPoints.length > 0);
+  if (pointMode) estado('Hacé clic en el mapa para ubicar el punto de referencia.');
+  if (circleMode) estado('Hacé clic en el mapa para crear un círculo.');
+  if (modo === 'polygon') estado('Hacé clic para agregar vértices y luego "Cerrar polígono".');
+}
+map.on('click', event => {
+  const lat = event.latlng.lat;
+  const lon = event.latlng.lng;
+  if (pointMode) {
+    referencePoint = {lat, lon};
+    pointMode = false;
+    setMode('none');
+    renderPoint();
+    estado('Punto de referencia actualizado.');
+    return;
+  }
+  if (circleMode) {
+    zones.push({
+      type: 'circle',
+      class: document.getElementById('zoneClass').value,
+      lat,
+      lon,
+      radius_m: Number(document.getElementById('radius').value)
+    });
+    renderZonas();
+    estado('Círculo agregado.');
+    return;
+  }
+  if (polygonPoints.length > 0) {
+    polygonPoints.push([lat, lon]);
+    tempLayer.clearLayers();
+    L.polyline(polygonPoints, {color: '#f08c00', dashArray: '4,4'}).addTo(tempLayer);
+  }
+});
+document.getElementById('modoPunto').addEventListener('click', () => setMode('point'));
+document.getElementById('modoCirculo').addEventListener('click', () => setMode('circle'));
+document.getElementById('modoPoligono').addEventListener('click', () => {
+  polygonPoints = [];
+  tempLayer.clearLayers();
+  setMode('polygon');
+});
+document.getElementById('cerrarPoligono').addEventListener('click', () => {
+  if (polygonPoints.length < 3) {
+    estado('Se necesitan al menos 3 vértices.');
+    return;
+  }
+  zones.push({type: 'polygon', class: document.getElementById('zoneClass').value, coordinates: polygonPoints.slice()});
+  polygonPoints = [];
+  tempLayer.clearLayers();
+  setMode('none');
+  renderZonas();
+  estado('Polígono agregado.');
+});
+document.getElementById('limpiarPunto').addEventListener('click', () => {
+  referencePoint = null;
+  renderPoint();
+});
+document.getElementById('limpiarZonas').addEventListener('click', () => {
+  zones = [];
+  renderZonas();
+});
+document.getElementById('addOverride').addEventListener('click', () => {
+  const id = document.getElementById('overrideId').value.trim();
+  const clase = document.getElementById('overrideClass').value;
+  if (!id) {
+    estado('Ingresá un ID OSM.');
+    return;
+  }
+  overrides[id] = clase;
+  document.getElementById('overrideId').value = '';
+  renderOverrides();
+  estado('Override agregado.');
+});
+
+function limites() {
+  return document.getElementById('measure').value === 'duration'
+    ? {max: 120, step: 1, unit: 'min'}
+    : {max: 5000, step: 50, unit: 'm'};
+}
+function aplicarLimites() {
+  const limits = limites();
+  ['deseableSlider', 'deseableNumber', 'considerableSlider', 'considerableNumber'].forEach(id => {
+    document.getElementById(id).max = limits.max;
+    document.getElementById(id).step = limits.step;
+  });
+  document.querySelectorAll('.unit').forEach(node => { node.textContent = limits.unit; });
+}
+function vincular(sliderId, numberId) {
+  const slider = document.getElementById(sliderId);
+  const number = document.getElementById(numberId);
+  slider.addEventListener('input', () => { number.value = slider.value; });
+  number.addEventListener('input', () => {
+    const limits = limites();
+    const value = Math.min(limits.max, Math.max(0, Number(number.value) || 0));
+    slider.value = value;
+  });
+}
+document.getElementById('measure').addEventListener('change', aplicarLimites);
+vincular('deseableSlider', 'deseableNumber');
+vincular('considerableSlider', 'considerableNumber');
+
+document.getElementById('linea').value = config.bus_line_ref;
+document.getElementById('variantes').checked = config.match_variants !== false;
+document.getElementById('measure').value = config.thresholds.measure;
+document.getElementById('deseableSlider').value = config.thresholds.desirable_value;
+document.getElementById('deseableNumber').value = config.thresholds.desirable_value;
+document.getElementById('considerableSlider').value = config.thresholds.considerable_value;
+document.getElementById('considerableNumber').value = config.thresholds.considerable_value;
+document.getElementById('categories').value = JSON.stringify(config.categories, null, 2);
+document.getElementById('excluded').value = JSON.stringify(config.excluded_tags, null, 2);
+document.getElementById('routeGeometry').checked = config.include_route_geometry === true;
+aplicarLimites();
+renderZonas();
+renderOverrides();
+renderPoint();
+
+function descargar(nombre, contenido) {
+  const blob = new Blob([contenido], {type: 'application/json'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = nombre;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+document.getElementById('exportar').addEventListener('click', () => {
+  let categories;
+  let excluded;
+  try {
+    categories = JSON.parse(document.getElementById('categories').value);
+    excluded = JSON.parse(document.getElementById('excluded').value);
+  } catch (error) {
+    estado('JSON inválido en categorías o tags excluidos: ' + error.message);
+    return;
+  }
+  const desirable = Number(document.getElementById('deseableNumber').value);
+  const considerable = Number(document.getElementById('considerableNumber').value);
+  if (!(desirable >= 0 && considerable > desirable)) {
+    estado('Los umbrales deben cumplir 0 <= deseable < considerable.');
+    return;
+  }
+  config.bus_line_ref = document.getElementById('linea').value.trim();
+  config.match_variants = document.getElementById('variantes').checked;
+  config.thresholds = {
+    measure: document.getElementById('measure').value,
+    desirable_value: desirable,
+    considerable_value: considerable
+  };
+  config.categories = categories;
+  config.excluded_tags = excluded;
+  config.reference_point = referencePoint;
+  config.manual_zones = zones;
+  config.overrides = overrides;
+  config.include_route_geometry = document.getElementById('routeGeometry').checked;
+  if (!config.bus_line_ref) {
+    estado('La línea de colectivo es obligatoria.');
+    return;
+  }
+  descargar('config_export.json', JSON.stringify(config, null, 2));
+  estado('Configuración exportada.');
+});
+</script>
+</body>
+</html>

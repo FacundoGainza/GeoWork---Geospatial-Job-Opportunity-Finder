@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interfaz visual de configuración</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; color: #1f2933; }
+  #layout { display: flex; height: 100vh; }
+  #panel { width: 460px; min-width: 400px; padding: 14px; overflow: auto; border-right: 1px solid #d9e2ec; background: #f7f9fb; }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 15px 0 6px; text-transform: uppercase; color: #52606d; }
+  label { display: block; margin: 6px 0; font-size: 13px; }
+  input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 6px; box-sizing: border-box; margin-top: 2px; }
+  input[type="range"] { width: 70%; vertical-align: middle; }
+  input[type="number"].inline { width: 27%; }
+  textarea { min-height: 80px; font-family: ui-monospace, monospace; font-size: 11px; }
+  button { margin: 4px 4px 4px 0; padding: 7px 10px; cursor: pointer; }
+  button.activo { background: #228be6; color: white; border-color: #228be6; }
+  button.principal { background: #2f9e44; color: white; border-color: #2f9e44; }
+  ul { padding-left: 18px; font-size: 12px; }
+  li { margin: 3px 0; }
+  .muted { color: #7b8794; font-size: 12px; }
+  .estado { margin-top: 8px; min-height: 18px; color: #1864ab; font-size: 12px; }
+  .eliminar { color: #c92a2a; border: none; background: none; padding: 0 4px; }
+  .contadores { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .contador { padding: 5px 8px; border-radius: 6px; font-size: 12px; color: white; }
+  .desirable { background: #2f9e44; }
+  .considerable { background: #f08c00; }
+  .excluded { background: #868e96; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-size: 11px; color: white; }
+  .grafico { margin: 10px 0; }
+  .grafico strong { font-size: 12px; }
+  .barra { display: flex; align-items: center; gap: 6px; font-size: 11px; margin: 2px 0; }
+  .barra span:first-child { width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .barra-fondo { flex: 1; height: 8px; background: #e4e7eb; border-radius: 4px; overflow: hidden; }
+  .barra-relleno { height: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid #e4e7eb; padding: 5px 3px; text-align: left; }
+  th { cursor: pointer; background: #eef2f6; }
+  tr:hover { background: #fff; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="panel">
+    <h1>Interfaz visual de configuración</h1>
+    <div class="muted" id="resumen"></div>
+    <div class="contadores">
+      <span class="contador desirable" id="conDeseables"></span>
+      <span class="contador considerable" id="conConsiderables"></span>
+      <span class="contador excluded" id="conExcluidos"></span>
+    </div>
+    <div id="graficos"></div>
+    <label>Línea de colectivo (ref)<input type="text" id="linea"></label>
+    <label><input type="checkbox" id="variantes"> Agrupar variantes (1, 1A, 1B...)</label>
+    <h2>Clasificación en vivo</h2>
+    <label>Medida<select id="measure"><option value="duration">Tiempo a pie (minutos)</option><option value="distance">Distancia a pie (metros)</option></select></label>
+    <label>Deseable hasta <span class="unit">min</span><br><input type="range" id="deseableSlider"><input type="number" class="inline" id="deseableNumber"></label>
+    <label>Considerable hasta <span class="unit">min</span><br><input type="range" id="considerableSlider"><input type="number" class="inline" id="considerableNumber"></label>
+    <label><input type="checkbox" id="verDeseables" checked> Ver deseables</label>
+    <label><input type="checkbox" id="verConsiderables" checked> Ver considerables</label>
+    <label><input type="checkbox" id="verExcluidos"> Ver excluidos</label>
+    <label>Buscar<input type="text" id="buscar" placeholder="Nombre, dirección, web..."></label>
+    <h2>Puntos y zonas</h2>
+    <div class="muted">Cada punto elegido se usa como origen, con el mismo umbral que una parada.</div>
+    <button id="modoPunto">Agregar punto</button>
+    <button id="limpiarPuntos">Quitar puntos</button>
+    <ul id="puntos"></ul>
+    <button id="modoCirculo">Agregar círculo</button>
+    <button id="modoPoligono">Dibujar polígono</button>
+    <button id="cerrarPoligono">Cerrar polígono</button>
+    <label>Clasificación de la zona<select id="zoneClass"><option value="desirable">Deseable</option><option value="considerable">Considerable</option><option value="excluded">Excluida</option></select></label>
+    <label>Radio del círculo (m)<input type="number" id="radius" value="400" min="50" max="5000" step="50"></label>
+    <button id="limpiarZonas">Limpiar zonas</button>
+    <ul id="zonas"></ul>
+    <h2>Editar clasificación</h2>
+    <label>ID OSM (ej.: node/123456)<input type="text" id="overrideId"></label>
+    <label>Clasificación<select id="overrideClass"><option value="desirable">Deseable</option><option value="considerable">Considerable</option><option value="excluded">Excluida</option></select></label>
+    <button id="addOverride">Agregar override</button>
+    <ul id="overrides"></ul>
+    <h2>Alternativas guardadas</h2>
+    <div class="muted">Autoguardado local activo: los cambios quedan al volver a abrir.</div>
+    <label>Nombre<input type="text" id="nombreAlternativa" placeholder="Ej.: línea 1 optimista"></label>
+    <button id="guardarAlternativa">Guardar alternativa</button>
+    <label>Alternativa<select id="alternativaSelect"><option value="">Sin selección</option></select></label>
+    <button id="cargarAlternativa">Cargar</button>
+    <button id="borrarAlternativa">Borrar</button>
+    <h2>Categorías y exclusiones</h2>
+    <div class="muted">Estos cambios requieren volver a ejecutar el pipeline.</div>
+    <label>Categorías (JSON)<textarea id="categories"></textarea></label>
+    <label>Tags excluidos (JSON)<textarea id="excluded"></textarea></label>
+    <label><input type="checkbox" id="routeGeometry"> Mostrar geometría de línea</label>
+    <button id="exportar" class="principal">Exportar configuración</button>
+    <button id="exportarVisibles">Exportar visibles (JSON)</button>
+    <button id="exportarCsv">Exportar visibles (CSV)</button>
+    <div class="estado" id="estado"></div>
+    <h2>Resultados visibles (<span id="cantidad"></span>)</h2>
+    <label>Categoría<select id="filtroCategoria"><option value="">Todas</option></select></label>
+    <table id="tabla">
+      <thead><tr><th data-sort="rank">#</th><th data-sort="name">Nombre</th><th data-sort="zone">Zona</th><th data-sort="metric">Min</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div id="map"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const CONFIG = __CONFIG_JSON__;
+const CANDIDATES = __CANDIDATES_JSON__;
+const STOPS = __STOPS_JSON__;
+const ROUTES = __ROUTE_JSON__;
+const AUTOSAVE_KEY = "filtrarLugares.autosave.v1";
+const ALTERNATIVAS_KEY = "filtrarLugares.alternativas.v1";
+const initialPoints = CONFIG.reference_points || (CONFIG.reference_point ? [CONFIG.reference_point] : []);
+const state = {
+  zones: JSON.parse(JSON.stringify(CONFIG.manual_zones || [])),
+  overrides: JSON.parse(JSON.stringify(CONFIG.overrides || {})),
+  referencePoints: JSON.parse(JSON.stringify(initialPoints))
+};
+let pointMode = false;
+let circleMode = false;
+let polygonPoints = [];
+let items = [];
+let sortKey = "rank";
+let sortAsc = true;
+let referenceWalking = {};
+let walkingToken = 0;
+let autosaveTimer = null;
+
+function estado(texto) {
+  document.getElementById("estado").textContent = texto;
+}
+function escapeHtml(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+function safeUrl(value) {
+  if (!value) return "";
+  return /^https?:\/\//i.test(value) ? value : "https://" + value;
+}
+function field(label, value, link) {
+  if (!value) return "";
+  const content = link ? "<a href=\"" + escapeHtml(safeUrl(value)) + "\" target=\"_blank\" rel=\"noopener\">" + escapeHtml(value) + "</a>" : escapeHtml(value);
+  return "<div><strong>" + label + ":</strong> " + content + "</div>";
+}
+function colorDe(zona) {
+  return zona === "desirable" ? "#2f9e44" : zona === "considerable" ? "#f08c00" : "#868e96";
+}
+function nombreDe(zona) {
+  return zona === "desirable" ? "Deseable" : zona === "considerable" ? "Considerable" : "Excluida";
+}
+function redondear(value, digits) {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+function haversine(lat1, lon1, lat2, lon2) {
+  const radio = 6371000;
+  const phi1 = lat1 * Math.PI / 180;
+  const phi2 = lat2 * Math.PI / 180;
+  const dPhi = (lat2 - lat1) * Math.PI / 180;
+  const dLambda = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dPhi / 2) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) ** 2;
+  return 2 * radio * Math.asin(Math.sqrt(a));
+}
+function pointInPolygon(lat, lon, coordinates) {
+  let inside = false;
+  for (let i = 0, j = coordinates.length - 1; i < coordinates.length; j = i++) {
+    const yi = coordinates[i][0];
+    const xi = coordinates[i][1];
+    const yj = coordinates[j][0];
+    const xj = coordinates[j][1];
+    const intersect = ((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+function pointInZone(lat, lon, zone) {
+  if (zone.type === "circle") return haversine(lat, lon, zone.lat, zone.lon) <= Number(zone.radius_m);
+  if (zone.type === "polygon") return pointInPolygon(lat, lon, zone.coordinates);
+  return false;
+}
+function getWalking(record) {
+  const candidatos = [];
+  if (record.walking) {
+    candidatos.push({
+      distance_m: record.walking.distance_m,
+      duration_s: record.walking.duration_s,
+      origin_id: record.walking.nearest_stop_id,
+      origin_name: record.walking.nearest_stop_name,
+      estimated: false
+    });
+  }
+  state.referencePoints.forEach((point, index) => {
+    const guardado = referenceWalking[index + "|" + record.id];
+    const distancia = guardado ? guardado.distance_m : haversine(record.lat, record.lon, point.lat, point.lon) * 1.35;
+    const duracion = guardado ? guardado.duration_s : distancia / 80 * 60;
+    candidatos.push({
+      distance_m: distancia,
+      duration_s: duracion,
+      origin_id: "reference/" + (index + 1),
+      origin_name: point.name || "Punto elegido " + (index + 1),
+      estimated: !guardado
+    });
+  });
+  if (!candidatos.length) return null;
+  const measure = CONFIG.thresholds.measure;
+  const principal = item => measure === "duration" ? item.duration_s / 60 : item.distance_m;
+  const secundario = item => measure === "duration" ? item.distance_m : item.duration_s / 60;
+  let mejor = candidatos[0];
+  candidatos.forEach(item => {
+    if (principal(item) < principal(mejor) || (principal(item) === principal(mejor) && secundario(item) < secundario(mejor))) mejor = item;
+  });
+  return {
+    distance_m: redondear(mejor.distance_m, 1),
+    duration_s: redondear(mejor.duration_s, 1),
+    duration_min: redondear(mejor.duration_s / 60, 1),
+    nearest_stop_id: mejor.origin_id,
+    nearest_stop_name: mejor.origin_name,
+    estimated: mejor.estimated
+  };
+}
+function classifyRecord(record) {
+  const walking = getWalking(record);
+  if (!walking) return {zone: "excluded", reason: "sin_ruta_peatonal"};
+  const override = state.overrides[record.id];
+  if (["desirable", "considerable", "excluded"].includes(override)) return {zone: override, reason: "override_manual"};
+  for (const clase of ["excluded", "desirable", "considerable"]) {
+    for (const zone of state.zones) {
+      if (zone.class === clase && pointInZone(record.lat, record.lon, zone)) return {zone: clase, reason: "zona_manual"};
+    }
+  }
+  const value = CONFIG.thresholds.measure === "duration" ? walking.duration_s / 60 : walking.distance_m;
+  if (value <= Number(CONFIG.thresholds.desirable_value)) return {zone: "desirable", reason: "umbral_automatico"};
+  if (value <= Number(CONFIG.thresholds.considerable_value)) return {zone: "considerable", reason: "umbral_automatico"};
+  return {zone: "excluded", reason: "fuera_de_umbral"};
+}
+function metrica(record) {
+  const walking = getWalking(record);
+  if (!walking) return Infinity;
+  return CONFIG.thresholds.measure === "duration" ? walking.duration_min : walking.distance_m;
+}
+
+const map = L.map("map");
+const bbox = CONFIG.area.bbox;
+map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]]);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"
+}).addTo(map);
+const zonesLayer = L.layerGroup().addTo(map);
+const routesLayer = L.layerGroup().addTo(map);
+const stopsLayer = L.layerGroup().addTo(map);
+const placesLayer = L.layerGroup().addTo(map);
+const tempLayer = L.layerGroup().addTo(map);
+
+function renderBase() {
+  zonesLayer.clearLayers();
+  state.zones.forEach(zone => {
+    const estilo = {color: colorDe(zone.class), dashArray: "5,5", fillOpacity: 0.08};
+    if (zone.type === "circle") L.circle([zone.lat, zone.lon], {radius: zone.radius_m, ...estilo}).addTo(zonesLayer);
+    if (zone.type === "polygon") L.polygon(zone.coordinates, estilo).addTo(zonesLayer);
+  });
+  routesLayer.clearLayers();
+  if (document.getElementById("routeGeometry").checked) {
+    ROUTES.forEach(line => L.polyline(line, {color: "#845ef7", weight: 3, opacity: 0.6}).addTo(routesLayer));
+  }
+  stopsLayer.clearLayers();
+  STOPS.forEach(stop => {
+    const esPunto = stop.kind === "reference";
+    L.circleMarker([stop.lat, stop.lon], {
+      radius: esPunto ? 7 : 5,
+      color: esPunto ? "#7048e8" : "#1c7ed6",
+      fillColor: esPunto ? "#d0bfff" : "#74c0fc",
+      fillOpacity: 0.9
+    })
+      .bindPopup("<strong>" + escapeHtml(stop.name) + "</strong><br><span class=\"muted\">" + escapeHtml(stop.id) + "</span>")
+      .addTo(stopsLayer);
+  });
+  state.referencePoints.forEach((point, index) => {
+    const nombre = point.name || "Punto elegido " + (index + 1);
+    L.circleMarker([point.lat, point.lon], {
+      radius: 7,
+      color: "#7048e8",
+      fillColor: "#d0bfff",
+      fillOpacity: 0.9,
+      dashArray: "3,2"
+    })
+      .bindPopup("<strong>" + escapeHtml(nombre) + "</strong><br><span class=\"muted\">Origen elegido</span>")
+      .addTo(stopsLayer);
+  });
+}
+function renderPuntosLista() {
+  const lista = document.getElementById("puntos");
+  lista.innerHTML = "";
+  state.referencePoints.forEach((point, index) => {
+    const item = document.createElement("li");
+    item.innerHTML = (point.name || "Punto elegido " + (index + 1)) + " · " + point.lat.toFixed(5) + ", " + point.lon.toFixed(5) + " <button class=\"eliminar\" data-index=\"" + index + "\">x</button>";
+    lista.appendChild(item);
+  });
+  lista.querySelectorAll(".eliminar").forEach(button => {
+    button.addEventListener("click", () => {
+      state.referencePoints.splice(Number(button.dataset.index), 1);
+      recomputar();
+      refreshReferenceWalking();
+    });
+  });
+}
+function renderZonasLista() {
+  const lista = document.getElementById("zonas");
+  lista.innerHTML = "";
+  state.zones.forEach((zone, index) => {
+    const item = document.createElement("li");
+    const descripcion = zone.type === "circle" ? "Círculo r=" + zone.radius_m + " m" : "Polígono de " + zone.coordinates.length + " vértices";
+    item.innerHTML = "<span style=\"color:" + colorDe(zone.class) + "\">" + nombreDe(zone.class) + "</span> " + descripcion + " <button class=\"eliminar\" data-index=\"" + index + "\">x</button>";
+    lista.appendChild(item);
+  });
+  lista.querySelectorAll(".eliminar").forEach(button => {
+    button.addEventListener("click", () => {
+      state.zones.splice(Number(button.dataset.index), 1);
+      actualizar();
+    });
+  });
+}
+function renderOverridesLista() {
+  const lista = document.getElementById("overrides");
+  lista.innerHTML = "";
+  Object.entries(state.overrides).forEach(([id, clase]) => {
+    const item = document.createElement("li");
+    item.innerHTML = escapeHtml(id) + " → " + nombreDe(clase) + " <button class=\"eliminar\" data-id=\"" + escapeHtml(id) + "\">x</button>";
+    lista.appendChild(item);
+  });
+  lista.querySelectorAll(".eliminar").forEach(button => {
+    button.addEventListener("click", () => {
+      delete state.overrides[button.dataset.id];
+      actualizar();
+    });
+  });
+}
+function popupDe(record, classification) {
+  const walking = getWalking(record);
+  return [
+    "<strong>" + escapeHtml(record.name) + "</strong>",
+    "<span class=\"badge " + classification.zone + "\">" + nombreDe(classification.zone) + "</span>",
+    "<div class=\"muted\">" + escapeHtml(classification.reason) + "</div>",
+    field("Categoría", record.category.primary),
+    field("Dirección", record.address.formatted),
+    field("Sitio web", record.website, true),
+    field("Teléfono", record.phone),
+    field("Email", record.email),
+    "<div><strong>Valoración:</strong> No disponible en OSM</div>",
+    "<div><strong>Reseñas:</strong> No disponible en OSM</div>",
+    field("Origen más cercano", walking ? walking.nearest_stop_name : null),
+    walking ? "<div><strong>Caminata:</strong> " + walking.duration_min + " min · " + walking.distance_m + " m" + (walking.estimated ? " (estimada)" : "") + "</div>" : "<div><strong>Sin ruta peatonal</strong></div>",
+    field("Coordenadas", record.lat + ", " + record.lon)
+  ].join("<br>");
+}
+function sincronizarConfig() {
+  CONFIG.bus_line_ref = document.getElementById("linea").value.trim();
+  CONFIG.match_variants = document.getElementById("variantes").checked;
+  CONFIG.thresholds = {
+    measure: document.getElementById("measure").value,
+    desirable_value: Number(document.getElementById("deseableNumber").value),
+    considerable_value: Number(document.getElementById("considerableNumber").value)
+  };
+  CONFIG.reference_points = state.referencePoints.map((point, index) => ({
+    name: point.name || "Punto elegido " + (index + 1),
+    lat: point.lat,
+    lon: point.lon
+  }));
+  delete CONFIG.reference_point;
+  CONFIG.manual_zones = state.zones;
+  CONFIG.overrides = state.overrides;
+  CONFIG.include_route_geometry = document.getElementById("routeGeometry").checked;
+}
+function parseSeguro(id, fallback) {
+  try {
+    return JSON.parse(document.getElementById(id).value);
+  } catch (error) {
+    return fallback;
+  }
+}
+function snapshot() {
+  sincronizarConfig();
+  return {
+    bus_line_ref: CONFIG.bus_line_ref,
+    match_variants: CONFIG.match_variants,
+    thresholds: JSON.parse(JSON.stringify(CONFIG.thresholds)),
+    reference_points: JSON.parse(JSON.stringify(CONFIG.reference_points)),
+    manual_zones: JSON.parse(JSON.stringify(state.zones)),
+    overrides: JSON.parse(JSON.stringify(state.overrides)),
+    categories: parseSeguro("categories", CONFIG.categories),
+    excluded_tags: parseSeguro("excluded", CONFIG.excluded_tags),
+    include_route_geometry: CONFIG.include_route_geometry
+  };
+}
+function inicializarControles() {
+  document.getElementById("linea").value = CONFIG.bus_line_ref;
+  document.getElementById("variantes").checked = CONFIG.match_variants !== false;
+  document.getElementById("measure").value = CONFIG.thresholds.measure;
+  document.getElementById("deseableSlider").value = CONFIG.thresholds.desirable_value;
+  document.getElementById("deseableNumber").value = CONFIG.thresholds.desirable_value;
+  document.getElementById("considerableSlider").value = CONFIG.thresholds.considerable_value;
+  document.getElementById("considerableNumber").value = CONFIG.thresholds.considerable_value;
+  document.getElementById("categories").value = JSON.stringify(CONFIG.categories, null, 2);
+  document.getElementById("excluded").value = JSON.stringify(CONFIG.excluded_tags, null, 2);
+  document.getElementById("routeGeometry").checked = CONFIG.include_route_geometry === true;
+}
+function applySnapshot(data) {
+  if (!data) return;
+  CONFIG.bus_line_ref = data.bus_line_ref || CONFIG.bus_line_ref;
+  CONFIG.match_variants = data.match_variants !== false;
+  CONFIG.thresholds = JSON.parse(JSON.stringify(data.thresholds || CONFIG.thresholds));
+  CONFIG.categories = data.categories || CONFIG.categories;
+  CONFIG.excluded_tags = data.excluded_tags || CONFIG.excluded_tags;
+  CONFIG.include_route_geometry = data.include_route_geometry === true;
+  state.zones = JSON.parse(JSON.stringify(data.manual_zones || []));
+  state.overrides = JSON.parse(JSON.stringify(data.overrides || {}));
+  state.referencePoints = JSON.parse(JSON.stringify(data.reference_points || []));
+  inicializarControles();
+}
+function guardarAuto() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({savedAt: new Date().toISOString(), config: snapshot()}));
+    } catch (error) {
+      estado("No se pudo autoguardar en este navegador.");
+    }
+  }, 300);
+}
+function cargarAuto() {
+  try {
+    const guardado = localStorage.getItem(AUTOSAVE_KEY);
+    if (!guardado) return false;
+    const payload = JSON.parse(guardado);
+    applySnapshot(payload.config);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+function leerAlternativas() {
+  try {
+    return JSON.parse(localStorage.getItem(ALTERNATIVAS_KEY) || "{}");
+  } catch (error) {
+    return {};
+  }
+}
+function escribirAlternativas(data) {
+  localStorage.setItem(ALTERNATIVAS_KEY, JSON.stringify(data));
+}
+function renderAlternativas() {
+  const select = document.getElementById("alternativaSelect");
+  const anterior = select.value;
+  select.innerHTML = "<option value=\"\">Sin selección</option>";
+  Object.keys(leerAlternativas()).sort().forEach(nombre => {
+    const option = document.createElement("option");
+    option.value = nombre;
+    option.textContent = nombre;
+    select.appendChild(option);
+  });
+  select.value = anterior;
+}
+function recomputar() {
+  sincronizarConfig();
+  renderBase();
+  renderPuntosLista();
+  renderZonasLista();
+  renderOverridesLista();
+  placesLayer.clearLayers();
+  items = CANDIDATES.map(record => {
+    const classification = classifyRecord(record);
+    const color = colorDe(classification.zone);
+    const marker = L.circleMarker([record.lat, record.lon], {
+      radius: classification.zone === "excluded" ? 4 : 6,
+      color: "#fff",
+      weight: 1,
+      fillColor: color,
+      fillOpacity: classification.zone === "excluded" ? 0.45 : 0.95
+    }).bindPopup(popupDe(record, classification));
+    return {record, classification, marker};
+  });
+  document.getElementById("conDeseables").textContent = "Deseables: " + items.filter(i => i.classification.zone === "desirable").length;
+  document.getElementById("conConsiderables").textContent = "Considerables: " + items.filter(i => i.classification.zone === "considerable").length;
+  document.getElementById("conExcluidos").textContent = "Excluidos: " + items.filter(i => i.classification.zone === "excluded").length;
+  aplicarFiltros();
+  guardarAuto();
+}
+function visible(item) {
+  const zonaOk = item.classification.zone === "desirable" ? document.getElementById("verDeseables").checked
+    : item.classification.zone === "considerable" ? document.getElementById("verConsiderables").checked
+    : document.getElementById("verExcluidos").checked;
+  const categoria = document.getElementById("filtroCategoria").value;
+  const categoriaOk = !categoria || item.record.category.primary === categoria;
+  const query = document.getElementById("buscar").value.trim().toLowerCase();
+  const texto = [item.record.name, item.record.address.formatted, item.record.website, item.record.category.primary].join(" ").toLowerCase();
+  return zonaOk && categoriaOk && (!query || texto.includes(query));
+}
+function barras(titulo, filas) {
+  if (!filas.length) return "";
+  const maximo = Math.max(...filas.map(fila => fila[1]), 1);
+  return "<div class=\"grafico\"><strong>" + titulo + "</strong>" + filas.map(fila =>
+    "<div class=\"barra\"><span>" + escapeHtml(fila[0]) + "</span><div class=\"barra-fondo\"><div class=\"barra-relleno\" style=\"width:" + (fila[1] / maximo * 100) + "%;background:" + fila[2] + "\"></div></div><span>" + fila[1] + "</span></div>"
+  ).join("") + "</div>";
+}
+function renderGraficos() {
+  const visibles = items.filter(visible);
+  const conteoZonas = new Map();
+  const conteoCategorias = new Map();
+  const bins = [0, 0, 0, 0];
+  visibles.forEach(item => {
+    conteoZonas.set(item.classification.zone, (conteoZonas.get(item.classification.zone) || 0) + 1);
+    if (item.classification.zone !== "excluded") {
+      const categoria = item.record.category.primary || "sin_categoria";
+      conteoCategorias.set(categoria, (conteoCategorias.get(categoria) || 0) + 1);
+      const minutos = metrica(item.record);
+      if (CONFIG.thresholds.measure === "duration") {
+        bins[minutos <= 3 ? 0 : minutos <= 5 ? 1 : minutos <= 10 ? 2 : 3] += 1;
+      } else {
+        bins[minutos <= 200 ? 0 : minutos <= 400 ? 1 : minutos <= 800 ? 2 : 3] += 1;
+      }
+    }
+  });
+  const zonas = [["Deseables", conteoZonas.get("desirable") || 0, "#2f9e44"], ["Considerables", conteoZonas.get("considerable") || 0, "#f08c00"], ["Excluidos", conteoZonas.get("excluded") || 0, "#868e96"]];
+  const categorias = [...conteoCategorias.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([nombre, cantidad]) => [nombre, cantidad, "#228be6"]);
+  const unidad = CONFIG.thresholds.measure === "duration" ? "min" : "m";
+  const hist = [["0-3 " + unidad, bins[0], "#2f9e44"], ["3-5 " + unidad, bins[1], "#74c0fc"], ["5-10 " + unidad, bins[2], "#f08c00"], [">10 " + unidad, bins[3], "#868e96"]];
+  document.getElementById("graficos").innerHTML = barras("Por zona", zonas) + barras("Categorías frecuentes", categorias) + barras("Distribución por distancia/tiempo", hist);
+}
+function aplicarFiltros() {
+  items.forEach(item => {
+    if (visible(item)) {
+      if (!placesLayer.hasLayer(item.marker)) item.marker.addTo(placesLayer);
+    } else if (placesLayer.hasLayer(item.marker)) {
+      placesLayer.removeLayer(item.marker);
+    }
+  });
+  const visibles = items.filter(visible);
+  visibles.sort((a, b) => {
+    let av;
+    let bv;
+    if (sortKey === "metric") {
+      av = metrica(a.record);
+      bv = metrica(b.record);
+    } else if (sortKey === "zone") {
+      av = a.classification.zone;
+      bv = b.classification.zone;
+    } else {
+      av = a.record[sortKey];
+      bv = b.record[sortKey];
+    }
+    if (typeof av === "string") return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    return sortAsc ? av - bv : bv - av;
+  });
+  const tbody = document.querySelector("#tabla tbody");
+  tbody.innerHTML = "";
+  visibles.forEach(item => {
+    const walking = getWalking(item.record);
+    const row = document.createElement("tr");
+    row.innerHTML = "<td>" + (item.record.rank || "") + "</td><td>" + escapeHtml(item.record.name) + "</td><td><span class=\"badge " + item.classification.zone + "\">" + nombreDe(item.classification.zone) + "</span></td><td>" + (walking ? (CONFIG.thresholds.measure === "duration" ? walking.duration_min : walking.distance_m) : "-") + "</td>";
+    row.addEventListener("click", () => {
+      map.setView([item.record.lat, item.record.lon], 17);
+      item.marker.openPopup();
+    });
+    tbody.appendChild(row);
+  });
+  document.getElementById("cantidad").textContent = visibles.length;
+  renderGraficos();
+}
+function setMode(modo) {
+  pointMode = modo === "point";
+  circleMode = modo === "circle";
+  if (modo !== "polygon") {
+    polygonPoints = [];
+    tempLayer.clearLayers();
+  }
+  document.getElementById("modoPunto").classList.toggle("activo", pointMode);
+  document.getElementById("modoCirculo").classList.toggle("activo", circleMode);
+  document.getElementById("modoPoligono").classList.toggle("activo", modo === "polygon" || polygonPoints.length > 0);
+  if (pointMode) estado("Hacé clic en el mapa para agregar otro punto de origen.");
+  if (circleMode) estado("Hacé clic en el mapa para crear una zona circular.");
+  if (modo === "polygon") estado("Hacé clic para agregar vértices y luego cerrar el polígono.");
+}
+async function refreshReferenceWalking() {
+  const token = ++walkingToken;
+  referenceWalking = {};
+  if (!state.referencePoints.length) {
+    recomputar();
+    return;
+  }
+  const batchSize = 40;
+  const total = state.referencePoints.length * Math.ceil(CANDIDATES.length / batchSize);
+  let done = 0;
+  estado("Calculando caminatas desde puntos elegidos (0/" + total + ")...");
+  for (let index = 0; index < state.referencePoints.length; index += 1) {
+    const point = state.referencePoints[index];
+    for (let offset = 0; offset < CANDIDATES.length; offset += batchSize) {
+      if (token !== walkingToken) return;
+      const batch = CANDIDATES.slice(offset, offset + batchSize);
+      const coords = [point.lon.toFixed(5) + "," + point.lat.toFixed(5)];
+      batch.forEach(candidate => coords.push(candidate.lon.toFixed(5) + "," + candidate.lat.toFixed(5)));
+      const destinations = batch.map((candidate, position) => position + 1).join(";");
+      const url = "https://routing.openstreetmap.de/routed-foot/table/v1/driving/" + coords.join(";") + "?sources=0&destinations=" + destinations + "&annotations=distance,duration";
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error("OSRM " + response.status);
+        const data = await response.json();
+        batch.forEach((candidate, position) => {
+          const distance = data.distances[0][position];
+          const duration = data.durations[0][position];
+          if (typeof distance === "number" && typeof duration === "number") {
+            referenceWalking[index + "|" + candidate.id] = {distance_m: distance, duration_s: duration};
+          }
+        });
+      } catch (error) {
+        estado("OSRM no respondió; se usa estimación lineal para los puntos.");
+      }
+      done += 1;
+      recomputar();
+      estado("Calculando caminatas desde puntos elegidos (" + done + "/" + total + ")...");
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  estado("Caminatas desde puntos elegidos actualizadas.");
+}
+function actualizar() {
+  recomputar();
+  guardarAuto();
+}
+map.on("click", event => {
+  const lat = event.latlng.lat;
+  const lon = event.latlng.lng;
+  if (pointMode) {
+    state.referencePoints.push({
+      name: "Punto elegido " + (state.referencePoints.length + 1),
+      lat,
+      lon
+    });
+    setMode("none");
+    recomputar();
+    refreshReferenceWalking();
+    estado("Punto agregado como origen.");
+    return;
+  }
+  if (circleMode) {
+    state.zones.push({
+      type: "circle",
+      class: document.getElementById("zoneClass").value,
+      lat,
+      lon,
+      radius_m: Number(document.getElementById("radius").value)
+    });
+    actualizar();
+    estado("Zona circular agregada.");
+    return;
+  }
+  if (polygonPoints.length > 0) {
+    polygonPoints.push([lat, lon]);
+    tempLayer.clearLayers();
+    L.polyline(polygonPoints, {color: "#f08c00", dashArray: "4,4"}).addTo(tempLayer);
+  }
+});
+document.getElementById("modoPunto").addEventListener("click", () => setMode("point"));
+document.getElementById("limpiarPuntos").addEventListener("click", () => {
+  state.referencePoints = [];
+  recomputar();
+  refreshReferenceWalking();
+  estado("Puntos de origen eliminados.");
+});
+document.getElementById("modoCirculo").addEventListener("click", () => setMode("circle"));
+document.getElementById("modoPoligono").addEventListener("click", () => {
+  polygonPoints = [];
+  tempLayer.clearLayers();
+  setMode("polygon");
+});
+document.getElementById("cerrarPoligono").addEventListener("click", () => {
+  if (polygonPoints.length < 3) {
+    estado("Se necesitan al menos 3 vértices.");
+    return;
+  }
+  state.zones.push({type: "polygon", class: document.getElementById("zoneClass").value, coordinates: polygonPoints.slice()});
+  polygonPoints = [];
+  tempLayer.clearLayers();
+  setMode("none");
+  actualizar();
+  estado("Polígono agregado.");
+});
+document.getElementById("limpiarZonas").addEventListener("click", () => {
+  state.zones = [];
+  actualizar();
+});
+document.getElementById("addOverride").addEventListener("click", () => {
+  const id = document.getElementById("overrideId").value.trim();
+  if (!id) {
+    estado("Ingresá un ID OSM.");
+    return;
+  }
+  state.overrides[id] = document.getElementById("overrideClass").value;
+  document.getElementById("overrideId").value = "";
+  actualizar();
+  estado("Override aplicado.");
+});
+document.getElementById("guardarAlternativa").addEventListener("click", () => {
+  const nombre = document.getElementById("nombreAlternativa").value.trim();
+  if (!nombre) {
+    estado("Ingresá un nombre para la alternativa.");
+    return;
+  }
+  const alternativas = leerAlternativas();
+  alternativas[nombre] = {savedAt: new Date().toISOString(), config: snapshot()};
+  escribirAlternativas(alternativas);
+  renderAlternativas();
+  document.getElementById("alternativaSelect").value = nombre;
+  estado("Alternativa guardada.");
+});
+document.getElementById("cargarAlternativa").addEventListener("click", () => {
+  const nombre = document.getElementById("alternativaSelect").value;
+  if (!nombre) {
+    estado("Seleccioná una alternativa.");
+    return;
+  }
+  const alternativa = leerAlternativas()[nombre];
+  if (!alternativa) {
+    estado("No se encontró la alternativa.");
+    return;
+  }
+  applySnapshot(alternativa.config);
+  applySnapshot(snapshot());
+  renderAlternativas();
+  recomputar();
+  refreshReferenceWalking();
+  estado("Alternativa cargada.");
+});
+document.getElementById("borrarAlternativa").addEventListener("click", () => {
+  const nombre = document.getElementById("alternativaSelect").value;
+  if (!nombre) {
+    estado("Seleccioná una alternativa.");
+    return;
+  }
+  const alternativas = leerAlternativas();
+  delete alternativas[nombre];
+  escribirAlternativas(alternativas);
+  renderAlternativas();
+  estado("Alternativa borrada.");
+});
+function limites() {
+  return document.getElementById("measure").value === "duration" ? {max: 120, step: 1, unit: "min"} : {max: 5000, step: 50, unit: "m"};
+}
+function aplicarLimites() {
+  const limits = limites();
+  ["deseableSlider", "deseableNumber", "considerableSlider", "considerableNumber"].forEach(id => {
+    document.getElementById(id).max = limits.max;
+    document.getElementById(id).step = limits.step;
+  });
+  document.querySelectorAll(".unit").forEach(node => { node.textContent = limits.unit; });
+}
+function vincular(sliderId, numberId) {
+  const slider = document.getElementById(sliderId);
+  const number = document.getElementById(numberId);
+  slider.addEventListener("input", () => {
+    number.value = slider.value;
+    actualizar();
+  });
+  number.addEventListener("input", () => {
+    const limits = limites();
+    const value = Math.min(limits.max, Math.max(0, Number(number.value) || 0));
+    number.value = value;
+    slider.value = value;
+    actualizar();
+  });
+}
+["linea", "variantes", "measure", "verDeseables", "verConsiderables", "verExcluidos", "buscar", "filtroCategoria", "routeGeometry"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    if (id === "measure") aplicarLimites();
+    actualizar();
+  });
+});
+document.querySelectorAll("#tabla th").forEach(th => {
+  th.addEventListener("click", () => {
+    sortAsc = sortKey === th.dataset.sort ? !sortAsc : true;
+    sortKey = th.dataset.sort;
+    aplicarFiltros();
+  });
+});
+vincular("deseableSlider", "deseableNumber");
+vincular("considerableSlider", "considerableNumber");
+function descargar(nombre, contenido, tipo) {
+  const blob = new Blob([contenido], {type: tipo || "application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = nombre;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+document.getElementById("exportar").addEventListener("click", () => {
+  let categories;
+  let excluded;
+  try {
+    categories = JSON.parse(document.getElementById("categories").value);
+    excluded = JSON.parse(document.getElementById("excluded").value);
+  } catch (error) {
+    estado("JSON inválido en categorías o exclusiones: " + error.message);
+    return;
+  }
+  sincronizarConfig();
+  if (!CONFIG.bus_line_ref) {
+    estado("La línea de colectivo es obligatoria.");
+    return;
+  }
+  if (!(Number(CONFIG.thresholds.desirable_value) >= 0 && Number(CONFIG.thresholds.considerable_value) > Number(CONFIG.thresholds.desirable_value))) {
+    estado("Los umbrales deben cumplir 0 <= deseable < considerable.");
+    return;
+  }
+  CONFIG.categories = categories;
+  CONFIG.excluded_tags = excluded;
+  descargar("config_export.json", JSON.stringify(CONFIG, null, 2));
+  estado("Configuración exportada.");
+});
+function registrosVisibles() {
+  const salida = items.filter(visible).map(item => {
+    const copia = JSON.parse(JSON.stringify(item.record));
+    copia.walking = getWalking(item.record);
+    copia.zone = item.classification.zone;
+    copia.classification_reason = item.classification.reason;
+    copia.priority = item.classification.zone === "desirable" ? 1 : item.classification.zone === "considerable" ? 2 : 3;
+    return copia;
+  });
+  salida.sort((a, b) => a.priority - b.priority || metrica(a) - metrica(b) || a.name.localeCompare(b.name));
+  salida.forEach((record, index) => { record.rank = index + 1; });
+  return salida;
+}
+function valorCsv(value) {
+  if (value === null || value === undefined) return "";
+  const texto = String(value);
+  return /[",\n\r]/.test(texto) ? "\"" + texto.replace(/"/g, "\"\"") + "\"" : texto;
+}
+function filaCsv(record) {
+  const address = record.address || {};
+  const category = record.category || {};
+  const walking = record.walking || {};
+  return [
+    record.rank,
+    record.id,
+    record.osm_type,
+    record.osm_id,
+    record.name,
+    record.lat,
+    record.lon,
+    address.street,
+    address.housenumber,
+    address.city,
+    address.postcode,
+    address.formatted,
+    category.primary,
+    (category.tags || []).join("|"),
+    record.website,
+    record.phone,
+    record.email,
+    record.rating,
+    record.reviews_count,
+    walking.nearest_stop_id,
+    walking.nearest_stop_name,
+    walking.distance_m,
+    walking.duration_s,
+    walking.duration_min,
+    record.straight_line_m,
+    record.zone,
+    record.classification_reason
+  ].map(valorCsv).join(",");
+}
+function textoCsv(records) {
+  const columnas = [
+    "rank", "id", "osm_type", "osm_id", "name", "lat", "lon",
+    "address_street", "address_housenumber", "address_city", "address_postcode", "address_formatted",
+    "category_primary", "category_tags", "website", "phone", "email", "rating", "reviews_count",
+    "nearest_stop_id", "nearest_stop_name", "distance_m", "duration_s", "duration_min",
+    "straight_line_m", "zone", "classification_reason"
+  ];
+  return "\ufeff" + columnas.join(",") + "\n" + records.map(filaCsv).join("\n");
+}
+document.getElementById("exportarVisibles").addEventListener("click", () => {
+  descargar("establecimientos_visibles.json", JSON.stringify(registrosVisibles(), null, 2));
+  estado("Resultados visibles exportados en JSON.");
+});
+document.getElementById("exportarCsv").addEventListener("click", () => {
+  descargar("establecimientos_visibles.csv", textoCsv(registrosVisibles()), "text/csv;charset=utf-8");
+  estado("Resultados visibles exportados en CSV.");
+});
+
+inicializarControles();
+const restaurado = cargarAuto();
+if (restaurado) applySnapshot(snapshot());
+aplicarLimites();
+renderAlternativas();
+document.getElementById("resumen").textContent = "Línea " + CONFIG.bus_line_ref + " · " + STOPS.filter(stop => stop.kind !== "reference").length + " paradas · " + CANDIDATES.length + " candidatos · " + state.referencePoints.length + " puntos elegidos";
+const categories = [...new Set(CANDIDATES.map(item => item.category.primary).filter(Boolean))].sort();
+const categorySelect = document.getElementById("filtroCategoria");
+categories.forEach(category => {
+  const option = document.createElement("option");
+  option.value = category;
+  option.textContent = category;
+  categorySelect.appendChild(option);
+});
+recomputar();
+if (restaurado) estado("Configuración restaurada del guardado local.");
+refreshReferenceWalking();
+</script>
+</body>
+</html>

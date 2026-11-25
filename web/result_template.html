@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Establecimientos por línea de colectivo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; color: #1f2933; }
+  #layout { display: flex; height: 100vh; }
+  #panel { width: 360px; min-width: 300px; padding: 14px; overflow: auto; border-right: 1px solid #d9e2ec; background: #f7f9fb; }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2 { font-size: 14px; margin: 16px 0 6px; text-transform: uppercase; color: #52606d; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-size: 11px; color: white; }
+  .desirable { background: #2f9e44; }
+  .considerable { background: #f08c00; }
+  .muted { color: #7b8794; font-size: 12px; }
+  label { display: block; margin: 4px 0; font-size: 13px; }
+  input[type="text"], select { width: 100%; padding: 6px; box-sizing: border-box; margin-top: 2px; }
+  button { margin-top: 8px; padding: 7px 10px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid #e4e7eb; padding: 5px 4px; text-align: left; }
+  th { cursor: pointer; background: #eef2f6; }
+  tr:hover { background: #fff; cursor: pointer; }
+  ul { padding-left: 18px; font-size: 12px; }
+  .legend div { margin: 3px 0; font-size: 13px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div id="layout">
+  <div id="panel">
+    <h1>Establecimientos · línea <span id="linea"></span></h1>
+    <div class="muted" id="resumen"></div>
+    <h2>Filtros</h2>
+    <label><input type="checkbox" id="zonaDeseable" checked> Deseables</label>
+    <label><input type="checkbox" id="zonaConsiderable" checked> Considerables</label>
+    <label>Categoría<select id="filtroCategoria"><option value="">Todas</option></select></label>
+    <label>Buscar<input type="text" id="buscar" placeholder="Nombre, dirección, web..."></label>
+    <button id="exportar">Exportar visibles (JSON)</button>
+    <h2>Leyenda</h2>
+    <div class="legend">
+      <div><span class="dot" style="background:#2f9e44"></span>Deseable</div>
+      <div><span class="dot" style="background:#f08c00"></span>Considerable</div>
+      <div><span class="dot" style="background:#1c7ed6"></span>Parada de colectivo</div>
+    </div>
+    <h2>Resultados (<span id="cantidad"></span>)</h2>
+    <table id="tabla">
+      <thead><tr><th data-sort="rank">#</th><th data-sort="name">Nombre</th><th data-sort="zone">Zona</th><th data-sort="metric">Min</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h2>Limitaciones</h2>
+    <ul id="limitaciones"></ul>
+  </div>
+  <div id="map"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const DATA = __DATA_JSON__;
+const CONFIG = __CONFIG_JSON__;
+const ROUTES = __ROUTE_JSON__;
+
+function escapeHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function safeUrl(value) {
+  if (!value) return '';
+  return /^https?:\/\//i.test(value) ? value : 'https://' + value;
+}
+function field(label, value, link) {
+  if (!value) return '';
+  const content = link ? '<a href="' + escapeHtml(safeUrl(value)) + '" target="_blank" rel="noopener">' + escapeHtml(value) + '</a>' : escapeHtml(value);
+  return '<div><strong>' + label + ':</strong> ' + content + '</div>';
+}
+
+const map = L.map('map');
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const zonesLayer = L.layerGroup().addTo(map);
+const routesLayer = L.layerGroup().addTo(map);
+const stopsLayer = L.layerGroup().addTo(map);
+const placesLayer = L.layerGroup().addTo(map);
+
+CONFIG.manual_zones.forEach(zone => {
+  const style = {color: zone.class === 'excluded' ? '#868e96' : zone.class === 'desirable' ? '#2f9e44' : '#f08c00', dashArray: '5,5', fillOpacity: 0.05};
+  if (zone.type === 'circle') L.circle([zone.lat, zone.lon], {radius: zone.radius_m, ...style}).addTo(zonesLayer);
+  if (zone.type === 'polygon') L.polygon(zone.coordinates, style).addTo(zonesLayer);
+});
+
+ROUTES.forEach(line => L.polyline(line, {color: '#845ef7', weight: 3, opacity: 0.6}).addTo(routesLayer));
+
+DATA.stops.forEach(stop => {
+  L.circleMarker([stop.lat, stop.lon], {radius: 5, color: '#1c7ed6', fillColor: '#74c0fc', fillOpacity: 0.9})
+    .bindPopup('<strong>' + escapeHtml(stop.name) + '</strong><br><span class="muted">' + escapeHtml(stop.id) + '</span>')
+    .addTo(stopsLayer);
+});
+
+if (CONFIG.reference_point) {
+  L.marker([CONFIG.reference_point.lat, CONFIG.reference_point.lon])
+    .bindPopup('<strong>Punto de referencia</strong>')
+    .addTo(stopsLayer);
+}
+
+const markers = [];
+DATA.establishments.forEach(record => {
+  const color = record.zone === 'desirable' ? '#2f9e44' : '#f08c00';
+  const popup = [
+    '<strong>' + escapeHtml(record.name) + '</strong>',
+    '<span class="badge ' + record.zone + '">' + record.zone + '</span>',
+    field('Categoría', record.category.primary),
+    field('Dirección', record.address.formatted),
+    field('Sitio web', record.website, true),
+    field('Teléfono', record.phone),
+    field('Email', record.email),
+    '<div><strong>Valoración:</strong> No disponible en OSM</div>',
+    '<div><strong>Reseñas:</strong> No disponible en OSM</div>',
+    field('Parada más cercana', record.walking.nearest_stop_name),
+    '<div><strong>Caminata:</strong> ' + record.walking.duration_min + ' min · ' + record.walking.distance_m + ' m</div>',
+    field('Coordenadas', record.lat + ', ' + record.lon)
+  ].join('<br>');
+  const marker = L.circleMarker([record.lat, record.lon], {
+    radius: 6, color: '#fff', weight: 1, fillColor: color, fillOpacity: 0.95
+  }).bindPopup(popup).addTo(placesLayer);
+  markers.push({record, marker});
+});
+
+document.getElementById('linea').textContent = CONFIG.bus_line_ref;
+document.getElementById('resumen').textContent = DATA.metadata.counts.kept + ' establecimientos · ' + DATA.metadata.stop_count + ' paradas · ' + DATA.metadata.route_relations.length + ' relaciones';
+DATA.metadata.limitations.forEach(item => {
+  const li = document.createElement('li');
+  li.textContent = item;
+  document.getElementById('limitaciones').appendChild(li);
+});
+
+const categories = [...new Set(DATA.establishments.map(r => r.category.primary).filter(Boolean))].sort();
+const categorySelect = document.getElementById('filtroCategoria');
+categories.forEach(category => {
+  const option = document.createElement('option');
+  option.value = category;
+  option.textContent = category;
+  categorySelect.appendChild(option);
+});
+
+function metricOf(record) {
+  return CONFIG.thresholds.measure === 'duration' ? record.walking.duration_min : record.walking.distance_m;
+}
+function matches(record) {
+  const zoneOk = record.zone === 'desirable' ? document.getElementById('zonaDeseable').checked : document.getElementById('zonaConsiderable').checked;
+  const categoryOk = !categorySelect.value || record.category.primary === categorySelect.value;
+  const query = document.getElementById('buscar').value.trim().toLowerCase();
+  const haystack = [record.name, record.address.formatted, record.website, record.category.primary].join(' ').toLowerCase();
+  return zoneOk && categoryOk && (!query || haystack.includes(query));
+}
+
+let sortKey = 'rank';
+let sortAsc = true;
+const tbody = document.querySelector('#tabla tbody');
+function applyFilters() {
+  const visible = markers.filter(item => matches(item.record));
+  markers.forEach(item => {
+    if (matches(item.record)) {
+      if (!placesLayer.hasLayer(item.marker)) item.marker.addTo(placesLayer);
+    } else if (placesLayer.hasLayer(item.marker)) {
+      placesLayer.removeLayer(item.marker);
+    }
+  });
+  visible.sort((a, b) => {
+    let av, bv;
+    if (sortKey === 'metric') { av = metricOf(a.record); bv = metricOf(b.record); }
+    else { av = a.record[sortKey]; bv = b.record[sortKey]; }
+    if (typeof av === 'string') return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+    return sortAsc ? av - bv : bv - av;
+  });
+  tbody.innerHTML = '';
+  visible.forEach(item => {
+    const row = document.createElement('tr');
+    row.innerHTML = '<td>' + item.record.rank + '</td><td>' + escapeHtml(item.record.name) + '</td><td><span class="badge ' + item.record.zone + '">' + item.record.zone + '</span></td><td>' + metricOf(item.record) + '</td>';
+    row.addEventListener('click', () => {
+      map.setView([item.record.lat, item.record.lon], 17);
+      item.marker.openPopup();
+    });
+    tbody.appendChild(row);
+  });
+  document.getElementById('cantidad').textContent = visible.length;
+}
+
+['zonaDeseable', 'zonaConsiderable', 'filtroCategoria', 'buscar'].forEach(id => {
+  document.getElementById(id).addEventListener('input', applyFilters);
+});
+document.querySelectorAll('#tabla th').forEach(th => {
+  th.addEventListener('click', () => {
+    const key = th.dataset.sort;
+    sortAsc = sortKey === key ? !sortAsc : true;
+    sortKey = key;
+    applyFilters();
+  });
+});
+document.getElementById('exportar').addEventListener('click', () => {
+  const visible = markers.filter(item => matches(item.record)).map(item => item.record);
+  const blob = new Blob([JSON.stringify(visible, null, 2)], {type: 'application/json'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'establecimientos_visibles.json';
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+
+applyFilters();
+if (markers.length) {
+  map.fitBounds(L.latLngBounds(markers.map(item => [item.record.lat, item.record.lon])).pad(0.15));
+} else if (CONFIG.area.bbox) {
+  map.fitBounds([[CONFIG.area.bbox[0], CONFIG.area.bbox[1]], [CONFIG.area.bbox[2], CONFIG.area.bbox[3]]]);
+}
+</script>
+</body>
+</html>

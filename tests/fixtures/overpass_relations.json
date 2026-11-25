@@ -1,0 +1,1 @@
+{"elements": [{"type": "relation", "id": 100, "tags": {"type": "route", "route": "bus", "ref": "1", "name": "Línea 1"}}, {"type": "relation", "id": 101, "tags": {"type": "route", "route": "bus", "ref": "1A", "name": "Línea 1 A"}}, {"type": "relation", "id": 102, "tags": {"type": "route", "route": "bus", "ref": "2P", "name": "Línea 2 P"}}]}
